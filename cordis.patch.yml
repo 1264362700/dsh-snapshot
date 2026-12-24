@@ -1,0 +1,5 @@
+- insert:
+    - id: dsh-snapshot
+      name: '@local/dsh-snapshot'
+      config:
+        enabled: true

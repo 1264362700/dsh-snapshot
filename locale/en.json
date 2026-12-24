@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Snapshot",
+    "description": "Captures your thinking and code-reading traces before token truncation, and restores them on the next session after recharge. Nothing is stored in the session log; the snapshot lives in the profile directory and is injected into the next agent turn."
+  }
+}
