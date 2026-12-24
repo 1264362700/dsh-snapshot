@@ -6,7 +6,7 @@ export const name = 'dsh-snapshot';
 export function apply(ctx) {
   const log = ctx.logger('dsh-snapshot');
 
-  // --- 确定持久化目录（优先 profile 目录，回退到 cwd） ---
+  // --- 确定持久化目录（优先 profile 目录，回退到 cwd / env） ---
   let baseDir;
   try {
     const pc = ctx.get('profileContext', false);
@@ -16,14 +16,22 @@ export function apply(ctx) {
   const snapPath = path.join(baseDir, '.dsh-snapshot.json');
 
   // --- 快照状态 ---
-  let state = { thoughts: [], reads: [], summary: '', savedAt: 0 };
+  let state = {
+    thoughts: [],
+    reads: [],
+    summary: '',
+    savedAt: 0,
+    breakpoint: null, // 上次会话被 token 截断时的断点快照
+  };
 
   function load() {
     try {
-      state = JSON.parse(fs.readFileSync(snapPath, 'utf-8'));
-      if (!Array.isArray(state.thoughts)) state.thoughts = [];
-      if (!Array.isArray(state.reads)) state.reads = [];
-      if (typeof state.summary !== 'string') state.summary = '';
+      const raw = JSON.parse(fs.readFileSync(snapPath, 'utf-8'));
+      state.thoughts = Array.isArray(raw.thoughts) ? raw.thoughts : [];
+      state.reads = Array.isArray(raw.reads) ? raw.reads : [];
+      state.summary = typeof raw.summary === 'string' ? raw.summary : '';
+      state.breakpoint = raw.breakpoint || null;
+      state.savedAt = typeof raw.savedAt === 'number' ? raw.savedAt : 0;
     } catch {}
   }
   function persist() {
@@ -36,7 +44,7 @@ export function apply(ctx) {
   }
   load();
 
-  // --- 捕获 ---
+  // --- 内容提取 ---
   function extractText(content) {
     if (typeof content === 'string') return content;
     if (Array.isArray(content)) {
@@ -47,6 +55,7 @@ export function apply(ctx) {
     return String(content || '');
   }
 
+  // --- 捕获 ---
   function appendThought(content) {
     const text = extractText(content).trim();
     if (!text) return;
@@ -63,10 +72,34 @@ export function apply(ctx) {
     if (state.reads.length > 40) state.reads = state.reads.slice(-40);
   }
 
-  // --- 渲染快照文本 ---
+  // --- 截断断点：每个回合结束时冻结当前上下文，下次直接续从这里，避免重复思考和重复检索 ---
+  function captureBreakpoint() {
+    state.breakpoint = {
+      truncatedAt: Date.now(),
+      lastThoughts: state.thoughts.slice(-5).map(x => x.c),
+      lastReads: state.reads.slice(-5).map(x => x.f),
+      hint: '上次对话在 token 截断前中断。以上是截断时的思考片段和刚读取的文件，请直接从这里续写，避免重复思考和重复检索已读内容。',
+    };
+  }
+
+  // --- 渲染注入给模型的快照文本 ---
   function renderSnapshot() {
     const parts = [];
     if (state.summary) parts.push(`# 之前会话的思考总结\n${state.summary}`);
+    if (state.breakpoint) {
+      const b = state.breakpoint;
+      const lines = [
+        `- 中断时间：${new Date(b.truncatedAt).toLocaleString()}`,
+        `- 提示：${b.hint}`,
+      ];
+      if (b.lastThoughts.length) {
+        lines.push(`- 截断前最近思考：\n${b.lastThoughts.map(t => `  - ${t}`).join('\n')}`);
+      }
+      if (b.lastReads.length) {
+        lines.push(`- 截断前最近读取文件：\n${b.lastReads.map(f => `  - ${f}`).join('\n')}`);
+      }
+      parts.push(`# 上次对话截断断点（续从这里）\n${lines.join('\n')}`);
+    }
     if (state.thoughts.length) {
       parts.push(`# 最近思考片段\n${state.thoughts.slice(-8).map(x => `- ${x.c}`).join('\n')}`);
     }
@@ -81,7 +114,7 @@ export function apply(ctx) {
     const agent = payload && payload.agent;
     if (!agent) return;
 
-    // 注入之前的快照（下一次模型请求会看到）
+    // 注入之前的断点与思考摘要（下一次模型请求会看到）
     const content = renderSnapshot();
     if (content && typeof agent.inject === 'function') {
       try {
@@ -101,6 +134,7 @@ export function apply(ctx) {
         appendRead(res);
       });
       bus.on('turn/end', () => {
+        captureBreakpoint();
         persist();
       });
     }
