@@ -1,7 +1,6 @@
 {
-  "name": "dsh-snapshot",
+  "name": "dsh-session-snapshot",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
   "exports": {
     ".": "./index.js",
