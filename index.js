@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const name = 'dsh-snapshot';
+export const name = 'dsh-session-snapshot';
 
 export function apply(ctx) {
-  const log = ctx.logger('dsh-snapshot');
+  const log = ctx.logger('dsh-session-snapshot');
 
   // --- 确定持久化目录（优先 profile 目录，回退到 cwd / env） ---
   let baseDir;
@@ -13,7 +13,7 @@ export function apply(ctx) {
     baseDir = pc && pc.profileDir ? pc.profileDir : undefined;
   } catch {}
   if (!baseDir) baseDir = process.env.DSH_PROFILE_DIR || process.cwd();
-  const snapPath = path.join(baseDir, '.dsh-snapshot.json');
+  const snapPath = path.join(baseDir, '.dsh-session-snapshot.json');
 
   // --- 快照状态 ---
   let state = {
@@ -64,10 +64,10 @@ export function apply(ctx) {
   }
 
   function appendRead(res) {
-    if (!res) return;
-    const file = res.file || res.path || (res.args && (res.args.file || res.args.path));
-    if (!file) return;
-    const content = res.output || res.content || res.text || res.value || '';
+    if (!res || !res.message) return;
+    const content = res.message.content;
+    if (!content) return;
+    const file = res.message.callId ? `tool-result:${String(res.message.callId)}` : 'tool-result';
     state.reads.push({ f: String(file), p: extractText(content).slice(0, 1200), t: Date.now() });
     if (state.reads.length > 40) state.reads = state.reads.slice(-40);
   }
@@ -109,8 +109,11 @@ export function apply(ctx) {
     return parts.length ? parts.join('\n\n') : null;
   }
 
-  // --- 监听 agent 创建：注入旧快照，并为新 agent 注册捕获 ---
-  ctx.on('agent/created', (payload) => {
+  // --- 监听 agent 创建：注入旧快照，并为新 agent 注册会话事件捕获 ---
+  // 注意：dsh-agent 的 assistant/message、tool/result、turn/end 只是 session 的
+  // 持久化 append 事件，不走 agent 总线；必须监听 agent.ctx 的 session/event，
+  // 并把 event.subject === agent.session 的事件取过来。
+  ctx.on('agent/created', (carrier, _name, payload) => {
     const agent = payload && payload.agent;
     if (!agent) return;
 
@@ -118,24 +121,31 @@ export function apply(ctx) {
     const content = renderSnapshot();
     if (content && typeof agent.inject === 'function') {
       try {
-        agent.inject({ content, source: { kind: 'dsh-snapshot' } });
+        agent.inject({ content, source: { kind: 'dsh-session-snapshot' } });
       } catch (e) {
         log.warn('inject snapshot failed', String(e && e.message || e));
       }
     }
 
-    // 为该 agent 的事件总线注册捕获与持久化
-    const bus = agent.ctx || agent;
+    // 为该 agent 的会话事件总线注册捕获与持久化
+    const bus = agent.ctx;
     if (bus && typeof bus.on === 'function') {
-      bus.on('assistant/message', (msg) => {
-        appendThought(msg && msg.content);
-      });
-      bus.on('tool/result', (res) => {
-        appendRead(res);
-      });
-      bus.on('turn/end', () => {
-        captureBreakpoint();
-        persist();
+      bus.on('session/event', (subject, event) => {
+        if (subject !== agent.session) return;
+        switch (event.type) {
+          case 'assistant/message':
+            appendThought(event.data && event.data.message && event.data.message.content);
+            break;
+          case 'tool/result':
+            appendRead(event.data);
+            break;
+          case 'turn/end':
+            captureBreakpoint();
+            persist();
+            break;
+          default:
+            break;
+        }
       });
     }
   });
