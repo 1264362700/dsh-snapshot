@@ -1,5 +1,5 @@
 - insert:
-    - id: dsh-snapshot
-      name: 'dsh-snapshot'
+    - id: dsh-session-snapshot
+      name: 'dsh-session-snapshot'
       config:
         enabled: true
