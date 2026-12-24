@@ -1,4 +1,4 @@
-# @local/dsh-snapshot
+# dsh-snapshot
 
 DSH（DeepSeek Harness）插件：在会话被 token 截断前，把你的思考片段和代码读取记录持久化到本地；充值后新会话自动把之前的上下文带回，让你“续上次没说完的话”。
 
@@ -34,20 +34,20 @@ DSH 的会话日志会在 token 压力大时被压缩或截断，之前的思考
 
 ```
 C:\Users\12643\.dsh\profiles\desktop\package.json
-  "@local/dsh-snapshot": "file:D:/personal/dsh-snapshot"
+  "dsh-snapshot": "file:D:/personal/dsh-snapshot"
 ```
 
 如果你要在其他机器或 profile 使用，把插件仓库克隆到本地，然后在 profile 的 `package.json` dependencies 里加入：
 
 ```json
-"@local/dsh-snapshot": "file:/path/to/dsh-snapshot"
+"dsh-snapshot": "file:/path/to/dsh-snapshot"
 ```
 
 并在同一 profile 的 `cordis.patch.yml` 里插入：
 
 ```yaml
 - id: dsh-snapshot
-  name: "@local/dsh-snapshot"
+  name: "dsh-snapshot"
   config:
     enabled: true
 ```
